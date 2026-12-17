@@ -1,5 +1,6 @@
 // Fragt jede Seite aus der Liste ab, hängt das Ergebnis an den Verlauf und schreibt ihn verschlüsselt nach <ausgabe>/data.json.
-// Aufruf: node scripts/pruefen.mjs <domains.txt> <ausgabe>, mit STATUS_PASSWORD und PREV_URL (die data.json der laufenden Seite).
+// Aufruf: node scripts/pruefen.mjs <domains.txt> <ausgabe>, mit STATUS_PASSWORD, PREV_URL (die data.json der laufenden Seite)
+// und PREV_FILE (die Sicherung aus dem Actions-Cache). Ohne lesbaren Verlauf bricht der Lauf ab, außer mit NEU_BEGINNEN=ja.
 // Die Logs eines öffentlichen Repositories kann jeder lesen: Hier wird kein Host ausgegeben, nur Zahlen.
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import { webcrypto as crypto } from 'node:crypto';
@@ -7,7 +8,7 @@ import tls from 'node:tls';
 
 const ITER = 600000; // PBKDF2-SHA256, Empfehlung von OWASP
 const WARNTAGE = 21; // Zertifikate, die früher ablaufen, mahnt der Lauf an, einmal pro Woche
-const RECENT = 288; // letzte 24 Stunden bei einem Lauf alle 5 Minuten
+const RECENT = 144; // letzte 24 Stunden bei einem Lauf alle 10 Minuten
 const TAGE = 366; // Tagesbilanz je Seite, für die Balken über 30 Tage, 90 Tage und 12 Monate
 
 const [liste, ausgabe] = process.argv.slice(2);
@@ -31,16 +32,10 @@ async function schluessel(salt) {
   );
 }
 
-// Den bisherigen Verlauf von der laufenden Seite holen. Passt das Passwort nicht mehr (geändert) oder gibt es noch
-// keine Seite, beginnt der Verlauf neu, mit neuem Salt.
-async function bisher() {
-  if (!process.env.PREV_URL) return null;
+// Einen verschlüsselten Stand öffnen. null, wenn er nicht zu diesem Passwort oder Format passt.
+async function oeffnen(env) {
   try {
-    // Pages liefert Dateien mit max-age=600; der Parameter holt den Stand des letzten Deploys.
-    const res = await fetch(`${process.env.PREV_URL}?t=${Date.now()}`, { signal: AbortSignal.timeout(15000), cache: 'no-store' });
-    if (!res.ok) return null;
-    const env = await res.json();
-    if (env.v !== 1 || env.iter !== ITER) return null;
+    if (env?.v !== 1 || env.iter !== ITER) return null;
     const salt = unb64(env.salt);
     const key = await schluessel(salt);
     const klar = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(env.iv) }, key, unb64(env.ct));
@@ -48,6 +43,48 @@ async function bisher() {
   } catch {
     return null;
   }
+}
+
+// Der Stand der laufenden Seite. Drei Versuche: Ein Aussetzer von Pages hat am 13. Dezember 2026 den ganzen Verlauf
+// gekostet, weil ein einziger fehlgeschlagener Abruf als „es gibt noch keinen Verlauf“ galt.
+async function vonSeite(url) {
+  if (!url) return null;
+  for (let versuch = 0; versuch < 3; versuch++) {
+    if (versuch) await new Promise((ok) => setTimeout(ok, 5000));
+    try {
+      // Pages liefert Dateien mit max-age=600; der Parameter holt den Stand des letzten Deploys.
+      const res = await fetch(`${url}?t=${Date.now()}`, { signal: AbortSignal.timeout(15000), cache: 'no-store' });
+      if (res.ok) return await oeffnen(await res.json());
+    } catch {
+      // nächster Versuch
+    }
+  }
+  return null;
+}
+
+// Die Sicherung aus dem Actions-Cache: der Stand, den der letzte Lauf geschrieben hat, auch wenn Pages ihn nie
+// ausgeliefert hat.
+async function vonDatei(pfad) {
+  if (!pfad) return null;
+  try {
+    return await oeffnen(JSON.parse(await readFile(pfad, 'utf8')));
+  } catch {
+    return null;
+  }
+}
+
+// Von beiden Quellen gilt die neuere. Hängt Pages und liefert einen alten Stand, läuft der Verlauf über die Sicherung
+// weiter; fehlt die Sicherung (Cache geleert), trägt ihn die Seite.
+function neuerer(a, b) {
+  if (!a) return b;
+  if (!b) return a;
+  return (b.state?.updated ?? 0) > (a.state?.updated ?? 0) ? b : a;
+}
+
+async function bisher() {
+  const [seite, datei] = await Promise.all([vonSeite(process.env.PREV_URL), vonDatei(process.env.PREV_FILE)]);
+  console.log(`Verlauf lesbar: Seite ${seite ? 'ja' : 'nein'}, Sicherung ${datei ? 'ja' : 'nein'}.`);
+  return neuerer(seite, datei);
 }
 
 async function frage(host) {
@@ -101,10 +138,15 @@ const hosts = (await readFile(liste, 'utf8'))
   .filter((z) => z && !z.startsWith('#'));
 
 const alt = await bisher();
+if (!alt && process.env.NEU_BEGINNEN !== 'ja') {
+  // Nie stillschweigend neu beginnen: Der neue, leere Stand würde den alten überschreiben, sobald er wieder lesbar wäre.
+  console.error('::error::Kein lesbarer Verlauf (weder Seite noch Sicherung). Nichts veröffentlicht. Für einen Neuanfang (erster Lauf, neues Passwort): „Run workflow“ mit „Verlauf neu beginnen“.');
+  process.exit(3);
+}
 const salt = alt?.salt ?? crypto.getRandomValues(new Uint8Array(16));
 const key = alt?.key ?? (await schluessel(salt));
 const state = alt?.state ?? { sites: {} };
-console.log(alt ? 'Verlauf übernommen.' : 'Kein lesbarer Verlauf, beginne neu.');
+console.log(alt ? 'Verlauf übernommen.' : 'Kein lesbarer Verlauf, beginne auf Wunsch neu.');
 
 const jetzt = Math.floor(Date.now() / 1000);
 const tag = new Date(jetzt * 1000).toISOString().slice(0, 10);
@@ -144,7 +186,7 @@ const down = ergebnisse.filter((r) => unten(r.code)).length;
 console.log(`${hosts.length} Seiten geprüft, ${hosts.length - down} erreichbar, ${down} nicht.`);
 
 // Neu ausgefallen heißt: in diesem Lauf zum ersten Mal unten. Nur dann schlägt der Workflow fehl und GitHub mailt,
-// einmal je Ausfall statt alle fünf Minuten.
+// einmal je Ausfall statt alle zehn Minuten.
 // Genauso bei Zertifikaten unter WARNTAGE: einmal, dann jede Woche wieder, bis es erneuert ist.
 const neu = Object.values(sites).filter((s) => s.downSince === jetzt).length;
 const zert = Object.values(sites).filter((s) => s.certAlert === jetzt).length;

@@ -2,7 +2,7 @@
 
 Eine Statusseite für alle Seiten auf dem Netcup-Webspace, auf GitHub Pages und damit unabhängig vom Server: Ist der Webspace weg, zeigt sie das trotzdem.
 
-Alle fünf Minuten fragt `.github/workflows/status.yml` jede Seite aus `domains.txt` in [netcup-deploy](https://github.com/dstN/netcup-deploy) ab. Die Liste pflegst du nur dort, eine Domain pro Zeile. Gezählt wird wie in `uptime.yml` dort: 5xx und keine Antwort (auch ein abgelaufenes Zertifikat) sind ein Ausfall, 401 und 403 nicht, weil Vorschauen hinter einem Passwort liegen. Eine Weiterleitung zählt als Antwort.
+Alle zehn Minuten fragt `.github/workflows/status.yml` jede Seite aus `domains.txt` in [netcup-deploy](https://github.com/dstN/netcup-deploy) ab. Die Liste pflegst du nur dort, eine Domain pro Zeile. Gezählt wird wie in `uptime.yml` dort: 5xx und keine Antwort (auch ein abgelaufenes Zertifikat) sind ein Ausfall, 401 und 403 nicht, weil Vorschauen hinter einem Passwort liegen. Eine Weiterleitung zählt als Antwort.
 
 ## Passwort
 
@@ -10,7 +10,7 @@ Die Seite ist öffentlich, ihre Daten nicht. Der Workflow verschlüsselt den Ver
 
 Wer die `data.json` hat, kann Passwörter offline durchprobieren. Darum ein langes Passwort, etwa vier zufällige Wörter. Wird es geändert, beginnt der Verlauf neu, und jeder Browser muss sich neu anmelden.
 
-Dieses Repository ist öffentlich, damit die Actions-Minuten nichts kosten; alle fünf Minuten wären in einem privaten Repository weit über dem Freikontingent. Öffentlich sind damit auch die Logs: `scripts/pruefen.mjs` gibt keinen Host aus, nur die Zahl der erreichbaren Seiten. Im Repository selbst steht keine Domain.
+Dieses Repository ist öffentlich, damit die Actions-Minuten nichts kosten; alle zehn Minuten wären in einem privaten Repository weit über dem Freikontingent. Öffentlich sind damit auch die Logs: `scripts/pruefen.mjs` gibt keinen Host aus, nur die Zahl der erreichbaren Seiten. Im Repository selbst steht keine Domain.
 
 ## Zertifikate
 
@@ -18,11 +18,15 @@ Bei jedem Lauf liest der Workflow das Zertifikat jeder Seite von außen und merk
 
 ## Verlauf
 
-Es gibt keine Commits. Jeder Lauf holt die laufende `data.json` von Pages, entschlüsselt sie, hängt das neue Ergebnis an und legt sie wieder ab. Gehalten werden die letzten 288 Abfragen je Seite (24 Stunden) und je Tag die Zahl der erfolgreichen, ein Jahr lang. Ein Klick auf eine Seite klappt die Balken für 30 Tage, 90 Tage und 12 Monate auf. Eine Seite, die aus `domains.txt` verschwindet, verschwindet mit ihrem Verlauf.
+Es gibt keine Commits. Der Verlauf liegt an zwei Stellen: in der `data.json` auf Pages und als Sicherung im Actions-Cache, beide gleich verschlüsselt. Jeder Lauf holt beide, nimmt den neueren Stand, hängt das neue Ergebnis an und legt ihn an beiden Stellen wieder ab. Liefert Pages einen alten Stand aus (am 16. Dezember 2026 stundenlang, obwohl jeder Deploy Erfolg meldete), läuft der Verlauf über die Sicherung weiter.
+
+Ist keiner der beiden Stände lesbar, bricht der Lauf ab und veröffentlicht nichts, GitHub mailt. Er beginnt nie von selbst neu: Am 13. Dezember 2026 hat ein einzelner fehlgeschlagener Abruf von Pages so den ganzen Verlauf überschrieben. Ein Neuanfang (erster Lauf, neues Passwort) geht nur von Hand: Actions, Status, „Run workflow“, „Verlauf neu beginnen“.
+
+Gehalten werden die letzten 144 Abfragen je Seite (24 Stunden) und je Tag die Zahl der erfolgreichen, ein Jahr lang. Ein Klick auf eine Seite klappt die Balken für 30 Tage, 90 Tage und 12 Monate auf. Eine Seite, die aus `domains.txt` verschwindet, verschwindet mit ihrem Verlauf.
 
 GitHub schaltet geplante Workflows eines öffentlichen Repositories nach 60 Tagen ohne Aktivität ab. Der Job `wach` schaltet ihn deshalb jeden Montag selbst wieder ein.
 
-Fällt eine Seite neu aus, schlägt der Lauf fehl und GitHub schickt die Mail: einmal je Ausfall, nicht alle fünf Minuten. Welche Seite es ist, steht nur auf der Statusseite, weil das Log öffentlich ist. Kommt sie wieder, gibt es keine Mail.
+Fällt eine Seite neu aus, schlägt der Lauf fehl und GitHub schickt die Mail: einmal je Ausfall, nicht alle zehn Minuten. Welche Seite es ist, steht nur auf der Statusseite, weil das Log öffentlich ist. Kommt sie wieder, gibt es keine Mail.
 
 ## Einmal einrichten
 
@@ -42,6 +46,6 @@ Fällt eine Seite neu aus, schlägt der Lauf fehl und GitHub schickt die Mail: e
    gh secret set STATUS_PASSWORD -R dstN/status
    ```
 
-4. Actions, Status, „Run workflow“. Danach läuft er alle fünf Minuten. Fehlt eines der beiden Secrets, endet der Lauf mit einer Warnung und prüft nichts.
+4. Actions, Status, „Run workflow“, beim ersten Mal mit „Verlauf neu beginnen“. Danach läuft er alle zehn Minuten. Fehlt eines der beiden Secrets, endet der Lauf mit einer Warnung und prüft nichts.
 
-Die Seite liegt unter `https://dstn.github.io/status/`. Geplante Läufe starten bei GitHub oft ein paar Minuten zu spät; steht die letzte Prüfung über 20 Minuten zurück, zeigt die Seite das gelb an.
+Die Seite liegt unter `https://dstn.github.io/status/`. Geplante Läufe starten bei GitHub oft ein paar Minuten zu spät; steht die letzte Prüfung über 30 Minuten zurück, zeigt die Seite das gelb an.

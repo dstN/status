@@ -163,7 +163,7 @@ function zeigen(data) {
 
   const anzahlDown = reihen.filter((r) => r.down).length;
   const anzahlZert = reihen.filter((r) => r.certWarn).length;
-  const alt = jetzt - data.updated > 20 * 60;
+  const alt = jetzt - data.updated > 30 * 60;
   const g = $('gesamt');
   g.className = 'gesamt ' + (alt || (!anzahlDown && anzahlZert) ? 'alt' : anzahlDown ? 'down' : 'ok');
   g.textContent = alt ? 'Die letzte Prüfung ist ' + vor(data.updated).replace('vor ', '') + ' her, die Prüfung hängt.'

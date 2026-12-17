@@ -1,14 +1,21 @@
 name: Status
 
-# Alle fünf Minuten: jede Seite aus domains.txt in netcup-deploy abfragen und die verschlüsselte data.json auf Pages
-# legen. Der Verlauf liegt nur dort, also gibt es keine Commits. Dieses Repository ist öffentlich, seine Logs auch:
+# Alle zehn Minuten: jede Seite aus domains.txt in netcup-deploy abfragen und die verschlüsselte data.json auf Pages
+# legen. Zehn statt fünf Minuten, weil Pages nur etwa zehn Deploys in der Stunde vorsieht; mit zwölf blieb die Seite am
+# 16. Dezember 2026 stundenlang auf einem alten Stand stehen, obwohl jeder Deploy Erfolg meldete. Der Verlauf liegt auf
+# Pages und als Sicherung im Actions-Cache, also gibt es keine Commits. Dieses Repository ist öffentlich, seine Logs auch:
 # pruefen.mjs gibt keinen Host aus. Fällt eine Seite neu aus oder läuft ein Zertifikat in unter 21 Tagen ab, schlägt
 # der Lauf fehl und GitHub mailt, ohne Namen.
 on:
   schedule:
-    - cron: '*/5 * * * *'
+    - cron: '*/10 * * * *'
     - cron: '41 3 * * 1' # wach halten, siehe unten
   workflow_dispatch:
+    inputs:
+      neu_beginnen:
+        description: 'Verlauf neu beginnen (erster Lauf oder neues Passwort). Der bisherige Verlauf ist danach weg.'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -63,16 +70,40 @@ jobs:
         if: steps.secrets.outputs.da == 'ja'
         uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
 
+      # Die Sicherung des Verlaufs: der Stand, den der letzte Lauf geschrieben hat. Jeder Lauf legt einen neuen Eintrag
+      # an (ein Cache-Eintrag lässt sich nicht überschreiben), geholt wird der jüngste. Verschlüsselt wie auf der Seite.
+      - name: Sicherung des Verlaufs holen
+        if: steps.secrets.outputs.da == 'ja'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: sicherung
+          key: verlauf-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: verlauf-
+
+      # Ohne lesbaren Verlauf (weder Seite noch Sicherung) bricht pruefen.mjs ab, statt neu zu beginnen: Der Lauf
+      # schlägt fehl, GitHub mailt, veröffentlicht wird nichts. Ein Neuanfang geht nur von Hand, mit neu_beginnen.
       - name: Abfragen und verschlüsseln
         id: pruefen
         if: steps.secrets.outputs.da == 'ja'
         env:
           STATUS_PASSWORD: ${{ secrets.STATUS_PASSWORD }}
           PREV_URL: ${{ steps.pages.outputs.base_url }}/data.json
+          PREV_FILE: sicherung/data.json
+          NEU_BEGINNEN: ${{ inputs.neu_beginnen && 'ja' || 'nein' }}
         run: |
           node scripts/pruefen.mjs liste/domains.txt _site
           cp site/index.html _site/
+          mkdir -p sicherung
+          cp _site/data.json sicherung/data.json
           rm -rf liste
+
+      # Vor dem Veröffentlichen, damit der Stand auch dann erhalten bleibt, wenn Pages ihn nicht annimmt.
+      - name: Verlauf sichern
+        if: steps.secrets.outputs.da == 'ja'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: sicherung
+          key: verlauf-${{ github.run_id }}-${{ github.run_attempt }}
 
       - if: steps.secrets.outputs.da == 'ja'
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
@@ -82,7 +113,7 @@ jobs:
       # deploy-pages findet das eben hochgeladene Artefakt ab und zu nicht („No artifacts named github-pages“), ein
       # Timing-Problem bei GitHub. Darum ein zweiter Versuch nach einer Pause. Scheitert auch der, fehlt auf der Seite
       # nur dieser eine Lauf, der nächste holt es nach; das ist eine Warnung wert, aber keine Mail. Bleibt das
-      # Veröffentlichen länger aus, zeigt die Seite nach 20 Minuten selbst gelb.
+      # Veröffentlichen länger aus, zeigt die Seite nach 30 Minuten selbst gelb; der Verlauf läuft über die Sicherung weiter.
       - id: deploy
         if: steps.secrets.outputs.da == 'ja'
         continue-on-error: true
