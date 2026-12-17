@@ -184,6 +184,11 @@ await writeFile(`${ausgabe}/data.json`, JSON.stringify({ v: 1, iter: ITER, salt:
 
 const down = ergebnisse.filter((r) => unten(r.code)).length;
 console.log(`${hosts.length} Seiten geprüft, ${hosts.length - down} erreichbar, ${down} nicht.`);
+// Welche Antworten es waren, ohne Hosts: Sieht ein Lauf alle Seiten unten, zeigt das, ob der Server 502/503 gab
+// (Neustart des Webservers) oder gar keine Antwort kam (000: Netz des Runners oder eine Sperre).
+const codes = {};
+for (const r of ergebnisse) codes[r.code] = (codes[r.code] ?? 0) + 1;
+console.log('Antworten: ' + Object.entries(codes).map(([c, n]) => `${String(c).padStart(3, '0')}×${n}`).join(', '));
 
 // Neu ausgefallen heißt: in diesem Lauf zum ersten Mal unten. Nur dann schlägt der Workflow fehl und GitHub mailt,
 // einmal je Ausfall statt alle zehn Minuten.
