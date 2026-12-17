@@ -5,6 +5,12 @@
 import { readFile, mkdir, writeFile } from 'node:fs/promises';
 import { webcrypto as crypto } from 'node:crypto';
 import tls from 'node:tls';
+import net from 'node:net';
+
+// Node gibt jedem Verbindungsversuch nur 250 ms, bevor es die nächste Adresse probiert (Auswahl zwischen IPv6 und
+// IPv4). Von einem Runner, der weit weg steht, dauert der Aufbau länger; dann scheiterte jede Abfrage nach 250 ms mit
+// ETIMEDOUT, und der Lauf meldete alle Seiten als ausgefallen (ab dem 11. Dezember 2026 mehrmals am Tag).
+net.setDefaultAutoSelectFamilyAttemptTimeout(5000);
 
 const ITER = 600000; // PBKDF2-SHA256, Empfehlung von OWASP
 const WARNTAGE = 21; // Zertifikate, die früher ablaufen, mahnt der Lauf an, einmal pro Woche
