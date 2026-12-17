@@ -239,6 +239,24 @@ if (Object.keys(gruende).length) {
 // Neu ausgefallen heißt: in diesem Lauf zum ersten Mal unten. Nur dann schlägt der Workflow fehl und GitHub mailt,
 // einmal je Ausfall statt alle zehn Minuten.
 // Genauso bei Zertifikaten unter WARNTAGE: einmal, dann jede Woche wieder, bis es erneuert ist.
+// Gegenprobe, wenn keine Seite antwortet: Erreicht dieser Runner andere Ziele, und unter welcher Adresse ist er
+// unterwegs? Das trennt „der Server ist weg“ von „dieser Runner kommt nicht hin“. Die Adresse eines GitHub-Runners
+// ist kein Geheimnis; Hosts aus der Liste stehen weiter nicht im Log.
+if (stumm) {
+  const probe = async (url) => {
+    const start = Date.now();
+    try {
+      const res = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(10000) });
+      const text = url.includes('checkip') ? (await res.text()).trim() : '';
+      await res.body?.cancel().catch(() => {});
+      return `${res.status} nach ${Date.now() - start} ms${text ? ' (' + text + ')' : ''}`;
+    } catch (e) {
+      return `${e?.cause?.code ?? e?.name ?? 'Fehler'} nach ${Date.now() - start} ms`;
+    }
+  };
+  console.log('Gegenprobe: netcup.de ' + await probe('https://www.netcup.de/') + '; hetzner.com ' + await probe('https://www.hetzner.com/')
+    + '; Adresse des Runners ' + await probe('https://checkip.amazonaws.com/'));
+}
 if (ungewertet) console.log('Von keiner Seite eine Antwort: nicht gewertet, der nächste Lauf entscheidet.');
 const neu = ungewertet ? 0 : Object.values(sites).filter((s) => s.downSince === jetzt).length;
 const zert = ungewertet ? 0 : Object.values(sites).filter((s) => s.certAlert === jetzt).length;
