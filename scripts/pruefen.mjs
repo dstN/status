@@ -174,8 +174,21 @@ async function alle(liste, arbeit) {
   return aus;
 }
 const ergebnisse = await alle(hosts, pruefe);
+
+// Kommt von keiner einzigen Seite eine Antwort, ist von hier aus nicht zu unterscheiden, ob der Server weg ist oder
+// nur dieser Runner ihn nicht erreicht. Das Zweite kam im Dezember 2026 mehrmals am Tag vor (ETIMEDOUT von allen
+// Seiten, Minuten später von einem anderen Runner alles erreichbar). Ein solcher Lauf wird darum nicht gewertet:
+// kein Eintrag im Verlauf, keine Mail. Erst wenn der nächste Lauf, von einem anderen Runner, dasselbe sieht, zählt
+// es als Ausfall. Ein echter Ausfall des ganzen Servers wird so einen Lauf später gemeldet.
+const stumm = hosts.length >= 3 && ergebnisse.every((r) => r.code === 0);
+const ungewertet = stumm && !(state.stumm >= 1);
+
 const sites = {};
 hosts.forEach((host, i) => {
+  if (ungewertet) {
+    if (state.sites[host]) sites[host] = state.sites[host];
+    return;
+  }
   const { code, ms, zert } = ergebnisse[i];
   const ok = !unten(code);
   const s = state.sites[host] ?? { recent: [], days: {} };
@@ -196,7 +209,12 @@ hosts.forEach((host, i) => {
   sites[host] = s; // Hosts, die aus der Liste verschwunden sind, fallen so heraus.
 });
 
-const klar = new TextEncoder().encode(JSON.stringify({ updated: jetzt, sites }));
+const klar = new TextEncoder().encode(JSON.stringify({
+  // Ein nicht gewerteter Lauf lässt den Zeitpunkt der letzten Prüfung stehen: Die Seite zeigt, wann zuletzt geprüft wurde.
+  updated: ungewertet ? (state.updated ?? jetzt) : jetzt,
+  sites,
+  stumm: stumm ? (state.stumm ?? 0) + 1 : 0,
+}));
 const iv = crypto.getRandomValues(new Uint8Array(12));
 const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, klar);
 
@@ -221,7 +239,8 @@ if (Object.keys(gruende).length) {
 // Neu ausgefallen heißt: in diesem Lauf zum ersten Mal unten. Nur dann schlägt der Workflow fehl und GitHub mailt,
 // einmal je Ausfall statt alle zehn Minuten.
 // Genauso bei Zertifikaten unter WARNTAGE: einmal, dann jede Woche wieder, bis es erneuert ist.
-const neu = Object.values(sites).filter((s) => s.downSince === jetzt).length;
-const zert = Object.values(sites).filter((s) => s.certAlert === jetzt).length;
+if (ungewertet) console.log('Von keiner Seite eine Antwort: nicht gewertet, der nächste Lauf entscheidet.');
+const neu = ungewertet ? 0 : Object.values(sites).filter((s) => s.downSince === jetzt).length;
+const zert = ungewertet ? 0 : Object.values(sites).filter((s) => s.certAlert === jetzt).length;
 console.log(`${Object.values(sites).filter((s) => !s.cert).length} Zertifikate nicht lesbar.`);
 if (process.env.GITHUB_OUTPUT) await writeFile(process.env.GITHUB_OUTPUT, `neu=${neu}\nzert=${zert}\n`, { flag: 'a' });

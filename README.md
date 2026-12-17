@@ -26,6 +26,8 @@ Gehalten werden die letzten 144 Abfragen je Seite (24 Stunden) und je Tag die Za
 
 GitHub schaltet geplante Workflows eines öffentlichen Repositories nach 60 Tagen ohne Aktivität ab. Der Job `wach` schaltet ihn deshalb jeden Montag selbst wieder ein.
 
+Kommt in einem Lauf von keiner einzigen Seite eine Antwort, wird er nicht gewertet: kein Eintrag im Verlauf, keine Mail. Von einem einzelnen Runner aus ist nicht zu unterscheiden, ob der Server weg ist oder nur dieser Runner ihn nicht erreicht, und das Zweite kam mehrmals am Tag vor. Sieht der nächste Lauf dasselbe, zählt es als Ausfall; ein Ausfall des ganzen Servers wird also einen Lauf später gemeldet.
+
 Fällt eine Seite neu aus, schlägt der Lauf fehl und GitHub schickt die Mail: einmal je Ausfall, nicht alle zehn Minuten. Welche Seite es ist, steht nur auf der Statusseite, weil das Log öffentlich ist. Kommt sie wieder, gibt es keine Mail.
 
 ## Einmal einrichten
