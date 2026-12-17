@@ -98,8 +98,9 @@ async function frage(host) {
     });
     await res.body?.cancel();
     return { code: res.status, ms: Date.now() - start };
-  } catch {
-    return { code: 0, ms: Date.now() - start };
+  } catch (e) {
+    // Der Grund nur fürs Log (ECONNREFUSED, ETIMEDOUT, ...), nicht für den Verlauf.
+    return { code: 0, ms: Date.now() - start, grund: e?.cause?.code ?? e?.cause?.name ?? e?.name ?? 'unbekannt' };
   }
 }
 
@@ -189,6 +190,13 @@ console.log(`${hosts.length} Seiten geprüft, ${hosts.length - down} erreichbar,
 const codes = {};
 for (const r of ergebnisse) codes[r.code] = (codes[r.code] ?? 0) + 1;
 console.log('Antworten: ' + Object.entries(codes).map(([c, n]) => `${String(c).padStart(3, '0')}×${n}`).join(', '));
+const gruende = {};
+for (const r of ergebnisse) if (r.grund) gruende[r.grund] = (gruende[r.grund] ?? 0) + 1;
+if (Object.keys(gruende).length) {
+  const dauer = ergebnisse.filter((r) => r.grund).map((r) => r.ms);
+  console.log('Ohne Antwort: ' + Object.entries(gruende).map(([g, n]) => `${g}×${n}`).join(', ')
+    + `, nach ${Math.min(...dauer)} bis ${Math.max(...dauer)} ms`);
+}
 
 // Neu ausgefallen heißt: in diesem Lauf zum ersten Mal unten. Nur dann schlägt der Workflow fehl und GitHub mailt,
 // einmal je Ausfall statt alle zehn Minuten.
