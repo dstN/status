@@ -114,6 +114,8 @@ jobs:
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
           path: _site
+          # Eigener Name je Lauf: Zwei Artefakte gleichen Namens in einem Workflow-Lauf nimmt deploy-pages nicht an.
+          name: ${{ inputs.zweite_sicht && 'github-pages-2' || 'github-pages' }}
 
       # deploy-pages findet das eben hochgeladene Artefakt ab und zu nicht („No artifacts named github-pages“), ein
       # Timing-Problem bei GitHub. Darum ein zweiter Versuch nach einer Pause. Scheitert auch der, fehlt auf der Seite
@@ -123,6 +125,8 @@ jobs:
         if: steps.secrets.outputs.da == 'ja'
         continue-on-error: true
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        with:
+          artifact_name: ${{ inputs.zweite_sicht && 'github-pages-2' || 'github-pages' }}
 
       - if: steps.deploy.outcome == 'failure'
         run: sleep 20
@@ -131,6 +135,8 @@ jobs:
         if: steps.deploy.outcome == 'failure'
         continue-on-error: true
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        with:
+          artifact_name: ${{ inputs.zweite_sicht && 'github-pages-2' || 'github-pages' }}
 
       - if: steps.deploy2.outcome == 'failure'
         run: echo "::warning::Veröffentlichen ist zweimal gescheitert; der nächste Lauf holt es nach."
