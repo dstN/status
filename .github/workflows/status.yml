@@ -16,6 +16,10 @@ on:
         description: 'Verlauf neu beginnen (erster Lauf oder neues Passwort). Der bisherige Verlauf ist danach weg.'
         type: boolean
         default: false
+      zweite_sicht_testen:
+        description: 'Den zweiten Lauf vom macOS-Runner auch dann starten, wenn der erste Antworten bekam.'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -27,120 +31,36 @@ concurrency:
 jobs:
   pruefen:
     if: github.event.schedule != '41 3 * * 1'
-    runs-on: ubuntu-latest
-    timeout-minutes: 8
+    uses: ./.github/workflows/lauf.yml
+    with:
+      runner: ubuntu-latest
+      neu_beginnen: ${{ inputs.neu_beginnen || false }}
     permissions:
       contents: read
       pages: write
       id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deploy.outputs.page_url || steps.deploy2.outputs.page_url }}
-    steps:
-      - name: Secrets da?
-        id: secrets
-        env:
-          DOMAINS_KEY: ${{ secrets.DOMAINS_KEY }}
-          STATUS_PASSWORD: ${{ secrets.STATUS_PASSWORD }}
-        run: |
-          if [ -z "$DOMAINS_KEY" ] || [ -z "$STATUS_PASSWORD" ]; then
-            echo "::warning::DOMAINS_KEY oder STATUS_PASSWORD fehlt, siehe README. Nichts geprüft."
-            echo "da=nein" >> "$GITHUB_OUTPUT"
-          else
-            echo "da=ja" >> "$GITHUB_OUTPUT"
-          fi
+    secrets:
+      DOMAINS_KEY: ${{ secrets.DOMAINS_KEY }}
+      STATUS_PASSWORD: ${{ secrets.STATUS_PASSWORD }}
 
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: steps.secrets.outputs.da == 'ja'
-        with:
-          persist-credentials: false
+  # Bekam der erste Lauf von keiner Seite eine Antwort, sieht ein Runner aus einem anderen Netz nach. Im Dezember 2026
+  # erreichte etwa jeder vierte Linux-Runner den Server nicht (ETIMEDOUT von allen Seiten), während er von anderswo
+  # durchgehend erreichbar war. Erst wenn auch der zweite nichts erreicht, zählt es als Ausfall.
+  zweite-sicht:
+    needs: pruefen
+    if: needs.pruefen.outputs.stumm == '1' || inputs.zweite_sicht_testen
+    uses: ./.github/workflows/lauf.yml
+    with:
+      runner: macos-latest
+      zweite_sicht: true
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    secrets:
+      DOMAINS_KEY: ${{ secrets.DOMAINS_KEY }}
+      STATUS_PASSWORD: ${{ secrets.STATUS_PASSWORD }}
 
-      - name: domains.txt aus netcup-deploy
-        if: steps.secrets.outputs.da == 'ja'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: dstN/netcup-deploy
-          ssh-key: ${{ secrets.DOMAINS_KEY }}
-          sparse-checkout: domains.txt
-          sparse-checkout-cone-mode: false
-          path: liste
-          persist-credentials: false
-
-      - id: pages
-        if: steps.secrets.outputs.da == 'ja'
-        uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
-
-      # Die Sicherung des Verlaufs: der Stand, den der letzte Lauf geschrieben hat. Jeder Lauf legt einen neuen Eintrag
-      # an (ein Cache-Eintrag lässt sich nicht überschreiben), geholt wird der jüngste. Verschlüsselt wie auf der Seite.
-      - name: Sicherung des Verlaufs holen
-        if: steps.secrets.outputs.da == 'ja'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: sicherung
-          key: verlauf-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: verlauf-
-
-      # Ohne lesbaren Verlauf (weder Seite noch Sicherung) bricht pruefen.mjs ab, statt neu zu beginnen: Der Lauf
-      # schlägt fehl, GitHub mailt, veröffentlicht wird nichts. Ein Neuanfang geht nur von Hand, mit neu_beginnen.
-      - name: Abfragen und verschlüsseln
-        id: pruefen
-        if: steps.secrets.outputs.da == 'ja'
-        env:
-          STATUS_PASSWORD: ${{ secrets.STATUS_PASSWORD }}
-          PREV_URL: ${{ steps.pages.outputs.base_url }}/data.json
-          PREV_FILE: sicherung/data.json
-          NEU_BEGINNEN: ${{ inputs.neu_beginnen && 'ja' || 'nein' }}
-        run: |
-          node scripts/pruefen.mjs liste/domains.txt _site
-          cp site/index.html _site/
-          mkdir -p sicherung
-          cp _site/data.json sicherung/data.json
-          rm -rf liste
-
-      # Vor dem Veröffentlichen, damit der Stand auch dann erhalten bleibt, wenn Pages ihn nicht annimmt.
-      - name: Verlauf sichern
-        if: steps.secrets.outputs.da == 'ja'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: sicherung
-          key: verlauf-${{ github.run_id }}-${{ github.run_attempt }}
-
-      - if: steps.secrets.outputs.da == 'ja'
-        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
-        with:
-          path: _site
-
-      # deploy-pages findet das eben hochgeladene Artefakt ab und zu nicht („No artifacts named github-pages“), ein
-      # Timing-Problem bei GitHub. Darum ein zweiter Versuch nach einer Pause. Scheitert auch der, fehlt auf der Seite
-      # nur dieser eine Lauf, der nächste holt es nach; das ist eine Warnung wert, aber keine Mail. Bleibt das
-      # Veröffentlichen länger aus, zeigt die Seite nach 30 Minuten selbst gelb; der Verlauf läuft über die Sicherung weiter.
-      - id: deploy
-        if: steps.secrets.outputs.da == 'ja'
-        continue-on-error: true
-        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
-
-      - if: steps.deploy.outcome == 'failure'
-        run: sleep 20
-
-      - id: deploy2
-        if: steps.deploy.outcome == 'failure'
-        continue-on-error: true
-        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
-
-      - if: steps.deploy2.outcome == 'failure'
-        run: echo "::warning::Veröffentlichen ist zweimal gescheitert; der nächste Lauf holt es nach."
-
-      - name: Neu ausgefallen oder Zertifikat fällig?
-        if: >-
-          (steps.pruefen.outputs.neu != '' && steps.pruefen.outputs.neu != '0') ||
-          (steps.pruefen.outputs.zert != '' && steps.pruefen.outputs.zert != '0')
-        env:
-          NEU: ${{ steps.pruefen.outputs.neu }}
-          ZERT: ${{ steps.pruefen.outputs.zert }}
-        run: |
-          if [ "$NEU" != "0" ]; then echo "::error::$NEU Seite(n) neu ausgefallen, welche zeigt die Statusseite."; fi
-          if [ "$ZERT" != "0" ]; then echo "::error::$ZERT Zertifikat(e) laufen in unter 21 Tagen ab. Wildcards von Hand erneuern, siehe README von netcup-deploy."; fi
-          exit 1
   # GitHub schaltet geplante Workflows eines öffentlichen Repositories nach 60 Tagen ohne Aktivität ab. Hier gibt es
   # keine Commits, also schaltet er sich einmal pro Woche selbst wieder ein.
   wach:

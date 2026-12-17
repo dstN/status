@@ -177,11 +177,11 @@ const ergebnisse = await alle(hosts, pruefe);
 
 // Kommt von keiner einzigen Seite eine Antwort, ist von hier aus nicht zu unterscheiden, ob der Server weg ist oder
 // nur dieser Runner ihn nicht erreicht. Das Zweite kam im Dezember 2026 mehrmals am Tag vor (ETIMEDOUT von allen
-// Seiten, Minuten später von einem anderen Runner alles erreichbar). Ein solcher Lauf wird darum nicht gewertet:
-// kein Eintrag im Verlauf, keine Mail. Erst wenn der nächste Lauf, von einem anderen Runner, dasselbe sieht, zählt
-// es als Ausfall. Ein echter Ausfall des ganzen Servers wird so einen Lauf später gemeldet.
+// Seiten, während der Server von anderswo durchgehend antwortete und derselbe Runner netcup.de erreichte). Ein solcher
+// Lauf wird darum nicht gewertet: kein Eintrag im Verlauf, keine Mail. Der Workflow startet dann sofort einen zweiten
+// Lauf von einem Runner in einem anderen Netz (ZWEITE_SICHT=ja); sieht auch der nichts, zählt es als Ausfall.
 const stumm = hosts.length >= 3 && ergebnisse.every((r) => r.code === 0);
-const ungewertet = stumm && !(state.stumm >= 1);
+const ungewertet = stumm && process.env.ZWEITE_SICHT !== 'ja';
 
 const sites = {};
 hosts.forEach((host, i) => {
@@ -257,8 +257,8 @@ if (stumm) {
   console.log('Gegenprobe: netcup.de ' + await probe('https://www.netcup.de/') + '; hetzner.com ' + await probe('https://www.hetzner.com/')
     + '; Adresse des Runners ' + await probe('https://checkip.amazonaws.com/'));
 }
-if (ungewertet) console.log('Von keiner Seite eine Antwort: nicht gewertet, der nächste Lauf entscheidet.');
+if (ungewertet) console.log('Von keiner Seite eine Antwort: nicht gewertet, ein zweiter Runner sieht nach.');
 const neu = ungewertet ? 0 : Object.values(sites).filter((s) => s.downSince === jetzt).length;
 const zert = ungewertet ? 0 : Object.values(sites).filter((s) => s.certAlert === jetzt).length;
 console.log(`${Object.values(sites).filter((s) => !s.cert).length} Zertifikate nicht lesbar.`);
-if (process.env.GITHUB_OUTPUT) await writeFile(process.env.GITHUB_OUTPUT, `neu=${neu}\nzert=${zert}\n`, { flag: 'a' });
+if (process.env.GITHUB_OUTPUT) await writeFile(process.env.GITHUB_OUTPUT, `neu=${neu}\nzert=${zert}\nstumm=${ungewertet ? 1 : 0}\n`, { flag: 'a' });
