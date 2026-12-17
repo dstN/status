@@ -99,7 +99,7 @@ async function frage(host) {
     // Wie uptime.yml in netcup-deploy: keine Weiterleitung folgen, eine 301 zählt als Antwort.
     const res = await fetch(`https://${host}/`, {
       redirect: 'manual',
-      signal: AbortSignal.timeout(30000),
+      signal: AbortSignal.timeout(15000),
       headers: { 'user-agent': 'dstN-status' },
     });
     await res.body?.cancel();
@@ -114,7 +114,7 @@ async function frage(host) {
 // das macht frage(): Ein abgelaufenes oder falsches Zertifikat ist dort keine Antwort, also ein Ausfall.
 function zertifikat(host) {
   return new Promise((fertig) => {
-    const sock = tls.connect({ host, port: 443, servername: host, rejectUnauthorized: false, timeout: 20000 });
+    const sock = tls.connect({ host, port: 443, servername: host, rejectUnauthorized: false, timeout: 15000 });
     const ende = (wert) => { sock.destroy(); fertig(wert); };
     sock.once('secureConnect', () => {
       const bis = Date.parse(sock.getPeerCertificate()?.valid_to ?? '');
@@ -133,7 +133,7 @@ async function pruefe(host) {
   let r = await frage(host);
   if (unten(r.code)) {
     // Der zweite Versuch deckt eine 500 oder ein Timeout ab, während Passenger eine schlafende App startet.
-    await new Promise((ok) => setTimeout(ok, 20000));
+    await new Promise((ok) => setTimeout(ok, 10000));
     r = await frage(host);
   }
   return { ...r, zert: await zert };
@@ -159,7 +159,21 @@ const jetzt = Math.floor(Date.now() / 1000);
 const tag = new Date(jetzt * 1000).toISOString().slice(0, 10);
 const grenze = new Date((jetzt - TAGE * 86400) * 1000).toISOString().slice(0, 10);
 
-const ergebnisse = await Promise.all(hosts.map(pruefe));
+// Höchstens GLEICHZEITIG Seiten auf einmal. Alle auf einmal hieß 56 neue Verbindungen in einem Augenblick von einer
+// Adresse zum selben Server (je Seite die Abfrage und das Zertifikat).
+const GLEICHZEITIG = 4;
+async function alle(liste, arbeit) {
+  const aus = new Array(liste.length);
+  let naechster = 0;
+  await Promise.all(Array.from({ length: Math.min(GLEICHZEITIG, liste.length) }, async () => {
+    while (naechster < liste.length) {
+      const i = naechster++;
+      aus[i] = await arbeit(liste[i]);
+    }
+  }));
+  return aus;
+}
+const ergebnisse = await alle(hosts, pruefe);
 const sites = {};
 hosts.forEach((host, i) => {
   const { code, ms, zert } = ergebnisse[i];
